@@ -1,0 +1,1529 @@
+<?php
+include("../database/db.php");
+session_start();
+
+// Redirect to login if not logged in
+if (!isset($_SESSION['cashier_id'])) {
+    header("Location: ../cashier/login.php");
+    exit;
+}
+
+// Handle Add Customer via AJAX
+if (isset($_POST['ajax_add_customer'])) {
+    $name = trim($_POST['name']);
+    $email = trim($_POST['email']);
+    $password = password_hash($_POST['password'], PASSWORD_DEFAULT);
+    $phone = trim($_POST['phone']);
+    $address = trim($_POST['address']);
+    
+    $response = ['success' => false, 'message' => ''];
+    
+    if ($name === "" || $email === "" || $_POST['password'] === "") {
+        $response['message'] = "សូមបំពេញគ្រប់វាលដែលត្រូវការ។";
+    } else {
+        $check_stmt = $conn->prepare("SELECT id FROM users WHERE email = ?");
+        $check_stmt->bind_param("s", $email);
+        $check_stmt->execute();
+        $check_result = $check_stmt->get_result();
+        
+        if ($check_result->num_rows > 0) {
+            $response['message'] = "អ៊ីមែលត្រូវបានចុះឈ្មោះរួចហើយ។ សូមប្រើអ៊ីមែលផ្សេងទៀត។";
+        } else {
+            $stmt = $conn->prepare("INSERT INTO users (name, email, password, phone, address) VALUES (?, ?, ?, ?, ?)");
+            $stmt->bind_param("sssss", $name, $email, $password, $phone, $address);
+            
+            if ($stmt->execute()) {
+                $response['success'] = true;
+                $response['message'] = "បានបន្ថែមអតិថិជនដោយជោគជ័យ!";
+                $response['id'] = $stmt->insert_id;
+            } else {
+                $response['message'] = "បរាជ័យក្នុងការបន្ថែមអតិថិជន: " . $stmt->error;
+            }
+            $stmt->close();
+        }
+        $check_stmt->close();
+    }
+    
+    header('Content-Type: application/json');
+    echo json_encode($response);
+    exit;
+}
+
+// Handle Update Customer via AJAX
+if (isset($_POST['ajax_update_customer'])) {
+    $id = (int)$_POST['id'];
+    $name = trim($_POST['name']);
+    $email = trim($_POST['email']);
+    $phone = trim($_POST['phone']);
+    $address = trim($_POST['address']);
+    $password = isset($_POST['password']) && !empty($_POST['password']) ? password_hash($_POST['password'], PASSWORD_DEFAULT) : null;
+    
+    $response = ['success' => false, 'message' => ''];
+    
+    if ($name === "" || $email === "") {
+        $response['message'] = "សូមបំពេញគ្រប់វាលដែលត្រូវការ។";
+    } else {
+        $check_stmt = $conn->prepare("SELECT id FROM users WHERE email = ? AND id != ?");
+        $check_stmt->bind_param("si", $email, $id);
+        $check_stmt->execute();
+        $check_result = $check_stmt->get_result();
+        
+        if ($check_result->num_rows > 0) {
+            $response['message'] = "អ៊ីមែលត្រូវបានចុះឈ្មោះសម្រាប់អតិថិជនផ្សេងទៀត។";
+        } else {
+            if ($password) {
+                $stmt = $conn->prepare("UPDATE users SET name=?, email=?, password=?, phone=?, address=? WHERE id=?");
+                $stmt->bind_param("sssssi", $name, $email, $password, $phone, $address, $id);
+            } else {
+                $stmt = $conn->prepare("UPDATE users SET name=?, email=?, phone=?, address=? WHERE id=?");
+                $stmt->bind_param("ssssi", $name, $email, $phone, $address, $id);
+            }
+            
+            if ($stmt->execute()) {
+                $response['success'] = true;
+                $response['message'] = "បានកែប្រែអតិថិជនដោយជោគជ័យ!";
+            } else {
+                $response['message'] = "បរាជ័យក្នុងការកែប្រែអតិថិជន: " . $stmt->error;
+            }
+            $stmt->close();
+        }
+        $check_stmt->close();
+    }
+    
+    header('Content-Type: application/json');
+    echo json_encode($response);
+    exit;
+}
+
+// Handle Delete Customer via AJAX
+if (isset($_POST['ajax_delete_customer'])) {
+    $id = (int)$_POST['id'];
+    $response = ['success' => false, 'message' => ''];
+    
+    // Get profile image to delete
+    $img_stmt = $conn->prepare("SELECT profile_image FROM users WHERE id = ?");
+    $img_stmt->bind_param("i", $id);
+    $img_stmt->execute();
+    $img_result = $img_stmt->get_result();
+    $customer_img = $img_result->fetch_assoc();
+    
+    // Delete profile image file if exists
+    if ($customer_img && !empty($customer_img['profile_image']) && file_exists('../' . $customer_img['profile_image'])) {
+        unlink('../' . $customer_img['profile_image']);
+    }
+    $img_stmt->close();
+    
+    $check_stmt = $conn->prepare("SELECT COUNT(*) as count FROM orders WHERE user_id = ?");
+    $check_stmt->bind_param("i", $id);
+    $check_stmt->execute();
+    $result = $check_stmt->get_result();
+    $order_count = $result->fetch_assoc()['count'];
+    $check_stmt->close();
+    
+    if ($order_count > 0) {
+        $response['message'] = "មិនអាចលុបអតិថិជនដែលមានការបញ្ជាទិញ $order_count បានទេ។ សូមលុប ឬប្តូរការបញ្ជាទិញជាមុនសិន។";
+    } else {
+        $stmt = $conn->prepare("DELETE FROM users WHERE id = ?");
+        $stmt->bind_param("i", $id);
+        if ($stmt->execute()) {
+            $response['success'] = true;
+            $response['message'] = "បានលុបអតិថិជនដោយជោគជ័យ!";
+        } else {
+            $response['message'] = "បរាជ័យក្នុងការលុបអតិថិជន: " . $stmt->error;
+        }
+        $stmt->close();
+    }
+    
+    header('Content-Type: application/json');
+    echo json_encode($response);
+    exit;
+}
+
+// Handle Fetch Single Customer via AJAX
+if (isset($_POST['ajax_get_customer'])) {
+    $id = (int)$_POST['id'];
+    $stmt = $conn->prepare("SELECT id, name, email, phone, address, profile_image FROM users WHERE id = ?");
+    $stmt->bind_param("i", $id);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    $customer = $result->fetch_assoc();
+    
+    echo json_encode($customer);
+    exit;
+}
+
+// Handle Fetch Customers via AJAX
+if (isset($_POST['ajax_fetch_customers'])) {
+    $search = isset($_POST['search']) ? trim($_POST['search']) : '';
+    
+    if ($search) {
+        $sql = "SELECT id, name, email, phone, address, profile_image, created_at FROM users WHERE name LIKE ? OR email LIKE ? ORDER BY id DESC";
+        $stmt = $conn->prepare($sql);
+        $search_param = "%$search%";
+        $stmt->bind_param("ss", $search_param, $search_param);
+        $stmt->execute();
+        $customers = $stmt->get_result();
+    } else {
+        $customers = $conn->query("SELECT id, name, email, phone, address, profile_image, created_at FROM users ORDER BY id DESC");
+    }
+    
+    $html = '';
+    if ($customers && $customers->num_rows > 0) {
+        while ($row = $customers->fetch_assoc()) {
+            $name_parts = explode(' ', $row['name']);
+            $initials = '';
+            foreach($name_parts as $part) {
+                $initials .= strtoupper(substr($part, 0, 1));
+            }
+            $initials = substr($initials, 0, 2);
+            
+            $order_count_sql = $conn->prepare("SELECT COUNT(*) as total FROM orders WHERE user_id = ?");
+            $order_count_sql->bind_param("i", $row['id']);
+            $order_count_sql->execute();
+            $order_result = $order_count_sql->get_result();
+            $order_count = $order_result->fetch_assoc()['total'];
+            
+            // Check if profile image exists
+            $profile_image = $row['profile_image'] ?? null;
+            $has_image = ($profile_image && file_exists('../' . $profile_image));
+            
+            $html .= '<div class="customer-card" data-id="' . $row['id'] . '">
+                        <div class="card-header-minimal">
+                            <div class="customer-avatar-minimal">';
+            
+            if ($has_image) {
+                $html .= '<img src="../' . htmlspecialchars($profile_image) . '" alt="' . htmlspecialchars($row['name']) . '" style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%;">';
+            } else {
+                $html .= '<span>' . htmlspecialchars($initials) . '</span>';
+            }
+            
+            $html .= '        </div>
+                            <div class="customer-id">#' . $row['id'] . '</div>
+                        </div>
+                        <div class="card-body-minimal">
+                            <h3 class="customer-name-minimal">' . htmlspecialchars($row['name']) . '</h3>
+                            <div class="customer-details-minimal">
+                                <div class="detail-row">
+                                    <i class="fas fa-envelope"></i>
+                                    <span>' . htmlspecialchars($row['email']) . '</span>
+                                </div>
+                                <div class="detail-row">
+                                    <i class="fas fa-phone"></i>
+                                    <span>' . ($row['phone'] ? htmlspecialchars($row['phone']) : 'មិនមាន') . '</span>
+                                </div>
+                                <div class="detail-row">
+                                    <i class="fas fa-map-marker-alt"></i>
+                                    <span>' . ($row['address'] ? (strlen($row['address']) > 45 ? substr($row['address'], 0, 45) . '...' : htmlspecialchars($row['address'])) : 'មិនមាន') . '</span>
+                                </div>
+                                <div class="detail-row">
+                                    <i class="fas fa-calendar-alt"></i>
+                                    <span>ចូលរួម ' . date("d/m/Y", strtotime($row['created_at'])) . '</span>
+                                </div>
+                            </div>
+                            <div class="order-badge-minimal">
+                                <i class="fas fa-shopping-bag"></i>
+                                <span>' . $order_count . ' ការបញ្ជាទិញ</span>
+                            </div>
+                        </div>
+                        <div class="card-footer-minimal">
+                            <button class="btn-outline edit" onclick="editCustomer(' . $row['id'] . ')">
+                                <i class="fas fa-edit"></i> កែប្រែ
+                            </button>
+                            <button class="btn-outline delete" onclick="deleteCustomer(' . $row['id'] . ', \'' . addslashes($row['name']) . '\')">
+                                <i class="fas fa-trash-alt"></i> លុប
+                            </button>
+                        </div>
+                    </div>';
+        }
+    } else {
+        $search_term = $search ? 'រកមិនឃើញអតិថិជនដែលត្រូវនឹង "' . htmlspecialchars($search) . '".' : 'ចាប់ផ្តើមដោយបន្ថែមអតិថិជនដំបូងរបស់អ្នក។';
+        $html .= '<div class="empty-state-minimal">
+                    <div class="empty-icon-minimal">
+                        <i class="fas fa-users"></i>
+                    </div>
+                    <h3>រកមិនឃើញអតិថិជន</h3>
+                    <p>' . $search_term . '</p>';
+        if($search) {
+            $html .= '<button class="btn-primary-minimal" onclick="clearSearch()">
+                          <i class="fas fa-arrow-left"></i> សម្អាតការស្វែងរក
+                      </button>';
+        } else {
+            $html .= '<button class="btn-primary-minimal" onclick="openAddModal()">
+                          <i class="fas fa-plus"></i> បន្ថែមអតិថិជន
+                      </button>';
+        }
+        $html .= '</div>';
+    }
+    
+    echo $html;
+    exit;
+}
+
+/* ===== SEARCH ===== */
+$search = $_GET['search'] ?? '';
+
+$sql = "SELECT id, name, email, phone, address, profile_image, created_at FROM users WHERE name LIKE ? OR email LIKE ? ORDER BY id DESC";
+$stmt = $conn->prepare($sql);
+$search_param = "%$search%";
+$stmt->bind_param("ss", $search_param, $search_param);
+$stmt->execute();
+$customers = $stmt->get_result();
+
+// Get statistics
+$total_customers = $conn->query("SELECT COUNT(*) as total FROM users")->fetch_assoc()['total'];
+$new_this_month = $conn->query("SELECT COUNT(*) as total FROM users WHERE MONTH(created_at) = MONTH(CURRENT_DATE()) AND YEAR(created_at) = YEAR(CURRENT_DATE())")->fetch_assoc()['total'];
+$active_orders = $conn->query("SELECT COUNT(DISTINCT user_id) as total FROM orders WHERE status != 'Completed'")->fetch_assoc()['total'];
+
+// Get theme from cookie or set default
+$current_theme = isset($_COOKIE['cashier_theme']) ? $_COOKIE['cashier_theme'] : 'light';
+$site_name = 'Foodie Express';
+?>
+<!DOCTYPE html>
+<html lang="km">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+<title>គ្រប់គ្រងអតិថិជន</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&family=Moul&family=Battambang:wght@300;400;700&display=swap" rel="stylesheet">
+
+<style>
+    /* ===== THEME VARIABLES - PINK CASHIER THEME ===== */
+    :root {
+        /* Light Theme (Default) - Pink Accent */
+        --bg-primary: #fdf2f8;
+        --bg-secondary: #ffffff;
+        --text-primary: #831843;
+        --text-secondary: #db2777;
+        --border-color: #fce7f3;
+        --card-border: #fce7f3;
+        --card-shadow: 0 12px 28px rgba(236, 72, 153, 0.08);
+        --gradient-start: #db2777;
+        --gradient-end: #ec4899;
+        --stat-bg: #ffffff;
+        --input-bg: #ffffff;
+        --input-border: #fce7f3;
+        --placeholder-color: #9d6b7e;
+        --modal-bg: #ffffff;
+        --btn-outline-bg: #ffffff;
+        --btn-outline-hover: #db2777;
+        --btn-secondary-bg: #ffffff;
+        --btn-secondary-hover: #fdf2f8;
+        --warning-bg: #FEF2F2;
+        --warning-border: #ef4444;
+        --empty-icon-bg: linear-gradient(145deg, #fdf2f8, #fce7f3);
+    }
+
+    /* Dark Theme */
+    [data-theme="dark"] {
+        --bg-primary: #1a0c17;
+        --bg-secondary: #2d1b2c;
+        --text-primary: #fdf2f8;
+        --text-secondary: #f472b6;
+        --border-color: rgba(236, 72, 153, 0.25);
+        --card-border: rgba(236, 72, 153, 0.25);
+        --card-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
+        --gradient-start: #db2777;
+        --gradient-end: #ec4899;
+        --stat-bg: #2d1b2c;
+        --input-bg: #2d1b2c;
+        --input-border: rgba(236, 72, 153, 0.3);
+        --placeholder-color: #9a6b82;
+        --modal-bg: #2d1b2c;
+        --btn-outline-bg: #2d1b2c;
+        --btn-outline-hover: #db2777;
+        --btn-secondary-bg: #2d1b2c;
+        --btn-secondary-hover: #3d2438;
+        --warning-bg: #2d1a1a;
+        --warning-border: #ef4444;
+        --empty-icon-bg: linear-gradient(145deg, #2d1b2c, #3d2438);
+    }
+
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+    }
+
+    body {
+        font-family: 'Battambang', 'Inter', 'Khmer OS', 'Khmer UI', 'Moul', sans-serif;
+        background: var(--bg-primary);
+        overflow-x: hidden;
+        transition: background 0.3s ease, color 0.3s ease;
+    }
+
+    /* Khmer font for headings */
+    h1, h2, h3, .customer-name-minimal, .modal-header-minimal h3, .stat-info-minimal h3, .page-header-minimal h1 {
+        font-family: 'Battambang', 'Inter', 'Khmer OS', 'Khmer UI', 'Moul', sans-serif;
+        letter-spacing: 0.3px;
+    }
+
+    .cashier-wrapper {
+        display: flex;
+        min-height: 100vh;
+    }
+
+    .main-content {
+        flex: 1;
+        margin-left: 280px;
+        padding: 32px 40px;
+        transition: all 0.3s ease;
+    }
+
+    @media (max-width: 992px) {
+        .main-content {
+            margin-left: 0;
+            padding: 24px 20px;
+        }
+    }
+
+    /* Header Styles */
+    .page-header-minimal {
+        margin-bottom: 32px;
+    }
+
+    .page-header-minimal h1 {
+        font-size: 32px;
+        font-weight: 700;
+        background: linear-gradient(135deg, #db2777 0%, #ec4899 50%, #f472b6 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+        margin-bottom: 8px;
+    }
+
+    .page-header-minimal p {
+        color: var(--text-secondary);
+        font-size: 14px;
+    }
+
+    /* Stats Grid */
+    .stats-grid-minimal {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 20px;
+        margin-bottom: 32px;
+    }
+
+    .stat-card-minimal {
+        background: var(--stat-bg);
+        border-radius: 20px;
+        padding: 20px;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        transition: all 0.2s;
+        border: 1px solid var(--border-color);
+        animation: fadeUp 0.45s ease;
+    }
+
+    .stat-card-minimal:hover {
+        border-color: #ec4899;
+        box-shadow: var(--card-shadow);
+        transform: translateY(-2px);
+    }
+
+    .stat-icon-minimal {
+        width: 52px;
+        height: 52px;
+        background: linear-gradient(135deg, rgba(219, 39, 119, 0.1), rgba(236, 72, 153, 0.1));
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #ec4899;
+        font-size: 1.5rem;
+    }
+
+    .stat-info-minimal h3 {
+        font-size: 28px;
+        font-weight: 700;
+        color: var(--text-primary);
+        margin-bottom: 4px;
+    }
+
+    .stat-info-minimal p {
+        font-size: 13px;
+        color: #db2777;
+        font-weight: 500;
+    }
+
+    /* Action Bar */
+    .action-bar-minimal {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-bottom: 28px;
+        animation: fadeUp 0.45s ease;
+    }
+
+    .search-box-minimal {
+        position: relative;
+        flex: 1;
+        max-width: 320px;
+    }
+
+    .search-box-minimal i {
+        position: absolute;
+        left: 14px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: #ec4899;
+        font-size: 14px;
+    }
+
+    .search-box-minimal input {
+        width: 100%;
+        padding: 12px 16px 12px 40px;
+        border: 2px solid var(--input-border);
+        border-radius: 40px;
+        font-size: 14px;
+        font-family: 'Battambang', 'Inter', sans-serif;
+        transition: all 0.2s;
+        background: var(--input-bg);
+        color: var(--text-primary);
+    }
+
+    .search-box-minimal input::placeholder {
+        color: var(--placeholder-color);
+    }
+
+    .search-box-minimal input:focus {
+        border-color: #ec4899;
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(236, 72, 153, 0.1);
+    }
+
+    .btn-primary-minimal {
+        background: linear-gradient(105deg, #db2777, #ec4899);
+        border: none;
+        padding: 10px 24px;
+        border-radius: 40px;
+        font-weight: 600;
+        font-size: 14px;
+        font-family: 'Battambang', 'Inter', sans-serif;
+        color: white;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        transition: all 0.25s ease;
+        box-shadow: 0 4px 12px rgba(219, 39, 119, 0.2);
+    }
+
+    .btn-primary-minimal:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 8px 20px rgba(219, 39, 119, 0.3);
+    }
+
+    /* Customer Cards Grid */
+    .customers-grid-minimal {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+        animation: fadeUp 0.45s ease;
+        gap: 24px;
+    }
+
+    .customer-card {
+        background: var(--bg-secondary);
+        border-radius: 24px;
+        overflow: hidden;
+        transition: all 0.3s ease;
+        border: 1px solid var(--card-border);
+        
+    }
+
+    .customer-card:hover {
+        border-color: #ec4899;
+        box-shadow: var(--card-shadow);
+        transform: translateY(-4px);
+    }
+
+    .card-header-minimal {
+        padding: 20px 24px;
+        background: var(--bg-primary);
+        border-bottom: 1px solid var(--border-color);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .customer-avatar-minimal {
+        width: 52px;
+        height: 52px;
+        background: linear-gradient(135deg, #db2777, #ec4899);
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 4px 12px rgba(219, 39, 119, 0.2);
+        overflow: hidden;
+    }
+
+    .customer-avatar-minimal img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .customer-avatar-minimal span {
+        font-size: 20px;
+        font-weight: 700;
+        color: white;
+        font-family: 'Battambang', 'Inter', 'Khmer OS', 'Khmer UI', 'Moul', sans-serif;
+    }
+
+    .customer-id {
+        font-size: 12px;
+        color: #db2777;
+        background: rgba(219, 39, 119, 0.1);
+        padding: 4px 12px;
+        border-radius: 30px;
+        font-weight: 500;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .card-body-minimal {
+        padding: 20px 24px;
+    }
+
+    .customer-name-minimal {
+        font-size: 18px;
+        font-weight: 700;
+        color: var(--text-primary);
+        margin-bottom: 16px;
+    }
+
+    .customer-details-minimal {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-bottom: 20px;
+    }
+
+    .detail-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 13px;
+        color: var(--text-secondary);
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .detail-row i {
+        width: 18px;
+        color: #ec4899;
+        font-size: 13px;
+    }
+
+    .detail-row span {
+        flex: 1;
+    }
+
+    .order-badge-minimal {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 16px;
+        background: rgba(219, 39, 119, 0.1);
+        border-radius: 30px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #db2777;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .card-footer-minimal {
+        padding: 16px 24px 24px;
+        border-top: 1px solid var(--border-color);
+        display: flex;
+        gap: 12px;
+    }
+
+    .btn-outline {
+        flex: 1;
+        padding: 10px;
+        border-radius: 40px;
+        font-weight: 500;
+        font-size: 13px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        transition: all 0.2s;
+        cursor: pointer;
+        border: 1px solid var(--border-color);
+        background: var(--btn-outline-bg);
+        color: var(--text-primary);
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .btn-outline.edit:hover {
+        background: linear-gradient(105deg, #db2777, #ec4899);
+        border-color: transparent;
+        color: white;
+        transform: translateY(-1px);
+    }
+
+    .btn-outline.delete:hover {
+        background: #ef4444;
+        border-color: #ef4444;
+        color: white;
+        transform: translateY(-1px);
+    }
+
+    /* Empty State */
+    .empty-state-minimal {
+        grid-column: 1 / -1;
+        text-align: center;
+        padding: 60px 32px;
+        background: var(--bg-secondary);
+        border-radius: 24px;
+        border: 1px solid var(--border-color);
+    }
+
+    .empty-icon-minimal {
+        width: 90px;
+        height: 90px;
+        background: var(--empty-icon-bg);
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 20px;
+    }
+
+    .empty-icon-minimal i {
+        font-size: 36px;
+        color: #ec4899;
+    }
+
+    .empty-state-minimal h3 {
+        font-size: 20px;
+        font-weight: 600;
+        color: var(--text-primary);
+        margin-bottom: 8px;
+    }
+
+    .empty-state-minimal p {
+        color: var(--text-secondary);
+        margin-bottom: 24px;
+        font-size: 14px;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    /* Modal Styles */
+    .modal-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.6);
+        backdrop-filter: blur(8px);
+        z-index: 20000;
+        display: none;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .modal-container {
+        background: var(--modal-bg);
+        border-radius: 28px;
+        width: 90%;
+        max-width: 520px;
+        overflow: hidden;
+        animation: modalSlideIn 0.3s ease;
+        box-shadow: 0 30px 50px rgba(0, 0, 0, 0.2);
+    }
+    
+    @keyframes fadeUp {
+        from {
+            opacity: 0;
+            transform: translateY(20px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    @keyframes modalSlideIn {
+        from {
+            opacity: 0;
+            transform: translateY(30px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    .modal-header-minimal {
+        padding: 24px;
+        background: linear-gradient(120deg, #db2777, #ec4899);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .modal-header-minimal h3 {
+        font-size: 20px;
+        font-weight: 700;
+        color: white;
+    }
+
+    .modal-close-btn {
+        background: rgba(255,255,255,0.2);
+        border: none;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        font-size: 20px;
+        cursor: pointer;
+        color: white;
+        transition: all 0.2s;
+    }
+
+    .modal-close-btn:hover {
+        background: rgba(255,255,255,0.3);
+        transform: rotate(90deg);
+    }
+
+    .modal-body-minimal {
+        padding: 24px;
+        max-height: 60vh;
+        overflow-y: auto;
+        color: var(--text-primary);
+    }
+
+    .form-group-minimal {
+        margin-bottom: 20px;
+    }
+
+    .form-group-minimal label {
+        display: block;
+        font-weight: 600;
+        font-size: 13px;
+        color: var(--text-primary);
+        margin-bottom: 8px;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .form-group-minimal label .required {
+        color: #db2777;
+    }
+
+    .form-group-minimal input,
+    .form-group-minimal textarea {
+        width: 100%;
+        padding: 12px 16px;
+        border: 2px solid var(--input-border);
+        border-radius: 16px;
+        font-family: 'Battambang', 'Inter', sans-serif;
+        font-size: 14px;
+        transition: all 0.2s;
+        background: var(--input-bg);
+        color: var(--text-primary);
+    }
+
+    .form-group-minimal input::placeholder,
+    .form-group-minimal textarea::placeholder {
+        color: var(--placeholder-color);
+    }
+
+    .form-group-minimal input:focus,
+    .form-group-minimal textarea:focus {
+        border-color: #ec4899;
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(236, 72, 153, 0.1);
+    }
+
+    .form-group-minimal textarea {
+        resize: vertical;
+        min-height: 80px;
+    }
+
+    .form-tip-minimal {
+        background: rgba(219, 39, 119, 0.1);
+        border-radius: 14px;
+        padding: 10px 12px;
+        font-size: 12px;
+        color: #db2777;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-top: 8px;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .modal-footer-minimal {
+        padding: 20px 24px 24px;
+        border-top: 1px solid var(--border-color);
+        display: flex;
+        gap: 12px;
+    }
+
+    .btn-secondary-minimal {
+        flex: 1;
+        padding: 12px;
+        border-radius: 40px;
+        font-weight: 600;
+        border: 1px solid var(--border-color);
+        background: var(--btn-secondary-bg);
+        color: #db2777;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .btn-secondary-minimal:hover {
+        background: var(--btn-secondary-hover);
+    }
+
+    .btn-primary-minimal-modal {
+        flex: 1;
+        padding: 12px;
+        border-radius: 40px;
+        font-weight: 600;
+        border: none;
+        background: linear-gradient(105deg, #db2777, #ec4899);
+        color: white;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .btn-primary-minimal-modal:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 12px rgba(219, 39, 119, 0.3);
+    }
+
+    .btn-danger-minimal {
+        flex: 1;
+        padding: 12px;
+        border-radius: 40px;
+        font-weight: 600;
+        border: none;
+        background: #ef4444;
+        color: white;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    .btn-danger-minimal:hover {
+        background: #dc2626;
+        transform: translateY(-1px);
+    }
+
+    .warning-box-minimal {
+        background: var(--warning-bg);
+        border-radius: 14px;
+        padding: 14px;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        font-size: 13px;
+        color: #ef4444;
+        margin-top: 16px;
+        border-left: 3px solid #ef4444;
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    /* Toast Notification */
+    .notification-toast {
+        position: fixed;
+        bottom: 24px;
+        right: 24px;
+        padding: 12px 24px;
+        border-radius: 60px;
+        font-weight: 500;
+        z-index: 21000;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        animation: toastSlideIn 0.3s ease;
+        font-size: 14px;
+        font-family: 'Battambang', 'Inter', sans-serif;
+        color: white;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.15);
+        background: #db2777;
+    }
+
+    .notification-toast.error {
+        background: #ef4444;
+    }
+
+    @keyframes toastSlideIn {
+        from {
+            opacity: 0;
+            transform: translateX(100px);
+        }
+        to {
+            opacity: 1;
+            transform: translateX(0);
+        }
+    }
+
+    /* Theme Toggle in Page */
+    .theme-toggle-page {
+        position: fixed;
+        bottom: 24px;
+        left: 24px;
+        z-index: 1000;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        border-radius: 50px;
+        padding: 10px 16px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        box-shadow: var(--card-shadow);
+    }
+
+    .theme-toggle-page:hover {
+        transform: translateY(-2px);
+        border-color: #ec4899;
+    }
+
+    .theme-toggle-page i {
+        font-size: 18px;
+        color: #ec4899;
+    }
+
+    .theme-toggle-page span {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text-primary);
+        font-family: 'Battambang', 'Inter', sans-serif;
+    }
+
+    @media (max-width: 768px) {
+        .main-content {
+            padding: 20px 16px;
+        }
+        
+        .customers-grid-minimal {
+            grid-template-columns: 1fr;
+        }
+        
+        .action-bar-minimal {
+            flex-direction: column;
+        }
+        
+        .search-box-minimal {
+            max-width: 100%;
+            width: 100%;
+        }
+        
+        .btn-primary-minimal {
+            width: 100%;
+            justify-content: center;
+        }
+        
+        .stats-grid-minimal {
+            grid-template-columns: 1fr;
+        }
+        
+        .modal-footer-minimal {
+            flex-direction: column;
+        }
+        
+        .theme-toggle-page {
+            bottom: 16px;
+            left: 16px;
+            padding: 8px 12px;
+        }
+        
+        .theme-toggle-page span {
+            display: none;
+        }
+    }
+</style>
+</head>
+<body data-theme="<?= $current_theme ?>">
+<?php include("includes/header.php"); ?>
+<div class="cashier-wrapper">
+    <?php include("includes/sidebar.php"); ?>
+    <main class="main-content">
+        <!-- Header -->
+        <div class="page-header-minimal">
+            <h1><i class="fas fa-user-group"></i> គ្រប់គ្រងអតិថិជន</h1>
+            <p>គ្រប់គ្រង និងតាមដានមូលដ្ឋានអតិថិជនរបស់អ្នក</p>
+        </div>
+
+        <!-- Stats -->
+        <div class="stats-grid-minimal">
+            <div class="stat-card-minimal">
+                <div class="stat-icon-minimal">
+                    <i class="fas fa-users"></i>
+                </div>
+                <div class="stat-info-minimal">
+                    <h3><?= number_format($total_customers) ?></h3>
+                    <p>អតិថិជនសរុប</p>
+                </div>
+            </div>
+            <div class="stat-card-minimal">
+                <div class="stat-icon-minimal">
+                    <i class="fas fa-calendar-week"></i>
+                </div>
+                <div class="stat-info-minimal">
+                    <h3><?= number_format($new_this_month) ?></h3>
+                    <p>ថ្មីក្នុងខែនេះ</p>
+                </div>
+            </div>
+            <div class="stat-card-minimal">
+                <div class="stat-icon-minimal">
+                    <i class="fas fa-shopping-cart"></i>
+                </div>
+                <div class="stat-info-minimal">
+                    <h3><?= number_format($active_orders) ?></h3>
+                    <p>ការបញ្ជាទិញសកម្ម</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Action Bar -->
+        <div class="action-bar-minimal">
+            <div class="search-box-minimal">
+                <i class="fas fa-search"></i>
+                <input type="text" id="searchInput" placeholder="ស្វែងរកតាមឈ្មោះ ឬអ៊ីមែល..." value="<?= htmlspecialchars($search) ?>">
+            </div>
+            <button class="btn-primary-minimal" onclick="openAddModal()">
+                <i class="fas fa-plus"></i> បន្ថែមអតិថិជនថ្មី
+            </button>
+        </div>
+
+        <!-- Customers Grid -->
+        <div id="customersContainer" class="customers-grid-minimal">
+            <?php if($customers && $customers->num_rows > 0): ?>
+                <?php while($row = $customers->fetch_assoc()): ?>
+                    <?php
+                    $name_parts = explode(' ', $row['name']);
+                    $initials = '';
+                    foreach($name_parts as $part) {
+                        $initials .= strtoupper(substr($part, 0, 1));
+                    }
+                    $initials = substr($initials, 0, 2);
+                    
+                    $order_count_sql = $conn->prepare("SELECT COUNT(*) as total FROM orders WHERE user_id = ?");
+                    $order_count_sql->bind_param("i", $row['id']);
+                    $order_count_sql->execute();
+                    $order_result = $order_count_sql->get_result();
+                    $order_count = $order_result->fetch_assoc()['total'];
+                    
+                    // Check if profile image exists
+                    $profile_image = $row['profile_image'] ?? null;
+                    $has_image = ($profile_image && file_exists('../' . $profile_image));
+                    ?>
+                    <div class="customer-card" data-id="<?= $row['id'] ?>">
+                        <div class="card-header-minimal">
+                            <div class="customer-avatar-minimal">
+                                <?php if ($has_image): ?>
+                                    <img src="../<?= htmlspecialchars($profile_image) ?>" alt="<?= htmlspecialchars($row['name']) ?>">
+                                <?php else: ?>
+                                    <span><?= htmlspecialchars($initials) ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <div class="customer-id">#<?= $row['id'] ?></div>
+                        </div>
+                        <div class="card-body-minimal">
+                            <h3 class="customer-name-minimal"><?= htmlspecialchars($row['name']) ?></h3>
+                            <div class="customer-details-minimal">
+                                <div class="detail-row">
+                                    <i class="fas fa-envelope"></i>
+                                    <span><?= htmlspecialchars($row['email']) ?></span>
+                                </div>
+                                <div class="detail-row">
+                                    <i class="fas fa-phone"></i>
+                                    <span><?= $row['phone'] ? htmlspecialchars($row['phone']) : 'មិនមាន' ?></span>
+                                </div>
+                                <div class="detail-row">
+                                    <i class="fas fa-map-marker-alt"></i>
+                                    <span><?= $row['address'] ? (strlen($row['address']) > 45 ? substr($row['address'], 0, 45) . '...' : htmlspecialchars($row['address'])) : 'មិនមាន' ?></span>
+                                </div>
+                                <div class="detail-row">
+                                    <i class="fas fa-calendar-alt"></i>
+                                    <span>ចូលរួម <?= date("d/m/Y", strtotime($row['created_at'])) ?></span>
+                                </div>
+                            </div>
+                            <div class="order-badge-minimal">
+                                <i class="fas fa-shopping-bag"></i>
+                                <span><?= $order_count ?> ការបញ្ជាទិញ</span>
+                            </div>
+                        </div>
+                        <div class="card-footer-minimal">
+                            <button class="btn-outline edit" onclick="editCustomer(<?= $row['id'] ?>)">
+                                <i class="fas fa-edit"></i> កែប្រែ
+                            </button>
+                            <button class="btn-outline delete" onclick="deleteCustomer(<?= $row['id'] ?>, '<?= addslashes($row['name']) ?>')">
+                                <i class="fas fa-trash-alt"></i> លុប
+                            </button>
+                        </div>
+                    </div>
+                <?php endwhile; ?>
+            <?php else: ?>
+                <div class="empty-state-minimal">
+                    <div class="empty-icon-minimal">
+                        <i class="fas fa-users"></i>
+                    </div>
+                    <h3>រកមិនឃើញអតិថិជន</h3>
+                    <p><?= $search ? "រកមិនឃើញអតិថិជនដែលត្រូវនឹងលក្ខខណ្ឌស្វែងរករបស់អ្នក។" : "ចាប់ផ្តើមដោយបន្ថែមអតិថិជនដំបូងរបស់អ្នក។" ?></p>
+                    <?php if($search): ?>
+                        <button class="btn-primary-minimal" onclick="clearSearch()">
+                            <i class="fas fa-arrow-left"></i> សម្អាតការស្វែងរក
+                        </button>
+                    <?php else: ?>
+                        <button class="btn-primary-minimal" onclick="openAddModal()">
+                            <i class="fas fa-plus"></i> បន្ថែមអតិថិជន
+                        </button>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+    </main>
+</div>
+
+<!-- Customer Modal -->
+<div id="customerModal" class="modal-overlay">
+    <div class="modal-container">
+        <div class="modal-header-minimal">
+            <h3 id="modalTitle">បន្ថែមអតិថិជនថ្មី</h3>
+            <button class="modal-close-btn" onclick="closeModal()">&times;</button>
+        </div>
+        <div class="modal-body-minimal">
+            <form id="customerForm" onsubmit="return false;">
+                <input type="hidden" id="customerId" value="">
+                <div class="form-group-minimal">
+                    <label>ឈ្មោះពេញ <span class="required">*</span></label>
+                    <input type="text" id="customerName" placeholder="បញ្ចូលឈ្មោះពេញ" required>
+                </div>
+                <div class="form-group-minimal">
+                    <label>អាសយដ្ឋានអ៊ីមែល <span class="required">*</span></label>
+                    <input type="email" id="customerEmail" placeholder="បញ្ចូលអាសយដ្ឋានអ៊ីមែល" required>
+                </div>
+                <div class="form-group-minimal">
+                    <label>ពាក្យសម្ងាត់ <span class="required" id="passwordRequired">*</span></label>
+                    <input type="password" id="customerPassword" placeholder="បញ្ចូលពាក្យសម្ងាត់">
+                    <div class="form-tip-minimal" id="passwordTip">
+                        <i class="fas fa-info-circle"></i>
+                        <span id="passwordTipText">ទុកចន្លោះទទេដើម្បីរក្សាពាក្យសម្ងាត់បច្ចុប្បន្ន (សម្រាប់របៀបកែប្រែ)</span>
+                    </div>
+                </div>
+                <div class="form-group-minimal">
+                    <label>លេខទូរស័ព្ទ</label>
+                    <input type="tel" id="customerPhone" placeholder="បញ្ចូលលេខទូរស័ព្ទ">
+                </div>
+                <div class="form-group-minimal">
+                    <label>អាសយដ្ឋាន</label>
+                    <textarea id="customerAddress" placeholder="បញ្ចូលអាសយដ្ឋានពេញលេញ"></textarea>
+                </div>
+            </form>
+        </div>
+        <div class="modal-footer-minimal">
+            <button class="btn-secondary-minimal" onclick="closeModal()">បោះបង់</button>
+            <button class="btn-primary-minimal-modal" id="saveCustomerBtn">រក្សាទុក</button>
+        </div>
+    </div>
+</div>
+
+<!-- Delete Modal -->
+<div id="deleteModal" class="modal-overlay">
+    <div class="modal-container">
+        <div class="modal-header-minimal">
+            <h3>លុបអតិថិជន</h3>
+            <button class="modal-close-btn" onclick="closeDeleteModal()">&times;</button>
+        </div>
+        <div class="modal-body-minimal">
+            <p id="deleteMessageText" style="margin-bottom: 16px;">តើអ្នកចង់លុបអតិថិជននេះ?</p>
+            <div class="warning-box-minimal">
+                <i class="fas fa-exclamation-triangle"></i>
+                <span>សកម្មភាពនេះមិនអាចត្រឡប់វិញបានទេ។ ទិន្នន័យអតិថិជនទាំងអស់នឹងត្រូវដកចេញជាអចិន្ត្រៃយ៍។</span>
+            </div>
+        </div>
+        <div class="modal-footer-minimal">
+            <button class="btn-secondary-minimal" onclick="closeDeleteModal()">បោះបង់</button>
+            <button class="btn-danger-minimal" id="confirmDeleteBtn">លុបជាអចិន្ត្រៃយ៍</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let currentDeleteId = null;
+    let searchTimeout;
+
+    function showToast(message, isError = false) {
+        const toast = document.createElement('div');
+        toast.className = 'notification-toast' + (isError ? ' error' : '');
+        toast.innerHTML = `<i class="fas ${isError ? 'fa-exclamation-circle' : 'fa-check-circle'}"></i> ${message}`;
+        document.body.appendChild(toast);
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            toast.style.transform = 'translateX(100px)';
+            setTimeout(() => toast.remove(), 300);
+        }, 3000);
+    }
+
+    async function refreshTable() {
+        const searchValue = document.getElementById('searchInput').value;
+        const formData = new URLSearchParams();
+        formData.append('ajax_fetch_customers', true);
+        if (searchValue) formData.append('search', searchValue);
+        
+        try {
+            const resp = await fetch(window.location.href, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: formData
+            });
+            const html = await resp.text();
+            document.getElementById('customersContainer').innerHTML = html;
+        } catch(e) {
+            showToast('មិនអាចផ្ទុកទិន្នន័យឡើងវិញបានទេ', true);
+        }
+    }
+
+    function openAddModal() {
+        document.getElementById('customerId').value = '';
+        document.getElementById('customerName').value = '';
+        document.getElementById('customerEmail').value = '';
+        document.getElementById('customerPassword').value = '';
+        document.getElementById('customerPhone').value = '';
+        document.getElementById('customerAddress').value = '';
+        document.getElementById('modalTitle').innerText = 'បន្ថែមអតិថិជនថ្មី';
+        document.getElementById('passwordRequired').style.display = 'inline';
+        document.getElementById('passwordTipText').innerHTML = 'តម្រូវឱ្យមានពាក្យសម្ងាត់សម្រាប់អតិថិជនថ្មី';
+        document.getElementById('customerPassword').required = true;
+        document.getElementById('customerPassword').placeholder = 'បញ្ចូលពាក្យសម្ងាត់';
+        document.getElementById('customerModal').style.display = 'flex';
+        
+        setTimeout(() => {
+            document.getElementById('customerName').focus();
+        }, 100);
+    }
+
+    async function editCustomer(id) {
+        try {
+            const resp = await fetch(window.location.href, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ ajax_get_customer: true, id: id })
+            });
+            const customer = await resp.json();
+            
+            if (customer) {
+                document.getElementById('customerId').value = customer.id;
+                document.getElementById('customerName').value = customer.name;
+                document.getElementById('customerEmail').value = customer.email;
+                document.getElementById('customerPassword').value = '';
+                document.getElementById('customerPhone').value = customer.phone || '';
+                document.getElementById('customerAddress').value = customer.address || '';
+                document.getElementById('modalTitle').innerText = 'កែប្រែអតិថិជន';
+                document.getElementById('passwordRequired').style.display = 'none';
+                document.getElementById('passwordTipText').innerHTML = 'ទុកចន្លោះទទេដើម្បីរក្សាពាក្យសម្ងាត់បច្ចុប្បន្ន';
+                document.getElementById('customerPassword').required = false;
+                document.getElementById('customerPassword').placeholder = 'ទុកចន្លោះទទេដើម្បីរក្សាបច្ចុប្បន្ន';
+                document.getElementById('customerModal').style.display = 'flex';
+            }
+        } catch(e) {
+            showToast('មិនអាចផ្ទុកទិន្នន័យអតិថិជនបានទេ', true);
+        }
+    }
+
+    async function saveCustomer() {
+        const id = document.getElementById('customerId').value;
+        const name = document.getElementById('customerName').value.trim();
+        const email = document.getElementById('customerEmail').value.trim();
+        const password = document.getElementById('customerPassword').value;
+        const phone = document.getElementById('customerPhone').value.trim();
+        const address = document.getElementById('customerAddress').value.trim();
+        
+        if (!name || !email) {
+            showToast('សូមបំពេញឈ្មោះ និងអ៊ីមែល', true);
+            return;
+        }
+        
+        if (!id && !password) {
+            showToast('សូមបញ្ចូលពាក្យសម្ងាត់សម្រាប់អតិថិជនថ្មី', true);
+            document.getElementById('customerPassword').focus();
+            return;
+        }
+        
+        const action = id ? 'ajax_update_customer' : 'ajax_add_customer';
+        const payload = { [action]: true, name: name, email: email, phone: phone, address: address };
+        if (id) payload.id = id;
+        if (password) payload.password = password;
+        
+        const btn = document.getElementById('saveCustomerBtn');
+        const originalText = btn.innerHTML;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> កំពុងរក្សាទុក...';
+        btn.disabled = true;
+        
+        try {
+            const resp = await fetch(window.location.href, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams(payload)
+            });
+            const data = await resp.json();
+            
+            if (data.success) {
+                showToast(data.message);
+                refreshTable();
+                closeModal();
+            } else {
+                showToast(data.message || 'ប្រតិបត្តិការបរាជ័យ', true);
+            }
+        } catch(err) {
+            showToast('កំហុសម៉ាស៊ីនមេ។ សូមព្យាយាមម្តងទៀត។', true);
+        } finally {
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+        }
+    }
+
+    function deleteCustomer(id, name) {
+        currentDeleteId = id;
+        const msgElem = document.getElementById('deleteMessageText');
+        msgElem.innerHTML = `តើអ្នកពិតជាចង់លុបអតិថិជន "<strong>${escapeHtml(name)}</strong>" មែនទេ?`;
+        document.getElementById('deleteModal').style.display = 'flex';
+    }
+
+    async function confirmDeleteAction() {
+        if (!currentDeleteId) return;
+        
+        const btn = document.getElementById('confirmDeleteBtn');
+        const originalText = btn.innerHTML;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> កំពុងលុប...';
+        btn.disabled = true;
+        
+        try {
+            const resp = await fetch(window.location.href, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ ajax_delete_customer: true, id: currentDeleteId })
+            });
+            const data = await resp.json();
+            
+            if (data.success) {
+                showToast(data.message);
+                refreshTable();
+                closeDeleteModal();
+            } else {
+                showToast(data.message || 'មិនអាចលុបអតិថិជនបានទេ (អាចមានការបញ្ជាទិញ)', true);
+            }
+        } catch(e) {
+            showToast('កំហុសពេលលុប។ សូមព្យាយាមម្តងទៀត។', true);
+        } finally {
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+            currentDeleteId = null;
+        }
+    }
+
+    function clearSearch() {
+        document.getElementById('searchInput').value = '';
+        refreshTable();
+        const url = new URL(window.location.href);
+        url.searchParams.delete('search');
+        window.history.pushState({}, '', url);
+    }
+
+    function closeModal() {
+        document.getElementById('customerModal').style.display = 'none';
+    }
+
+    function closeDeleteModal() {
+        document.getElementById('deleteModal').style.display = 'none';
+        currentDeleteId = null;
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        const div = document.createElement('div');
+        div.textContent = str;
+        return div.innerHTML;
+    }
+
+    // Theme toggle functionality
+    function initThemeToggle() {
+        const themeToggle = document.getElementById('themeTogglePage');
+        if (!themeToggle) return;
+        
+        const body = document.body;
+        let currentTheme = body.getAttribute('data-theme') || 'light';
+        
+        function updateTheme(theme) {
+            body.setAttribute('data-theme', theme);
+            
+            const icon = themeToggle.querySelector('i');
+            const text = themeToggle.querySelector('span');
+            
+            if (theme === 'dark') {
+                icon.className = 'fas fa-sun';
+                text.textContent = 'ភ្លឺ';
+            } else {
+                icon.className = 'fas fa-moon';
+                text.textContent = 'ងងឹត';
+            }
+            
+            const expiryDate = new Date();
+            expiryDate.setDate(expiryDate.getDate() + 30);
+            document.cookie = `cashier_theme=${theme}; expires=${expiryDate.toUTCString()}; path=/`;
+            
+            window.dispatchEvent(new CustomEvent('themeChanged', { detail: { theme: theme } }));
+        }
+        
+        themeToggle.addEventListener('click', function() {
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            currentTheme = newTheme;
+            updateTheme(newTheme);
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const searchInput = document.getElementById('searchInput');
+        if (searchInput) {
+            searchInput.addEventListener('input', function() {
+                clearTimeout(searchTimeout);
+                searchTimeout = setTimeout(() => {
+                    refreshTable();
+                }, 500);
+            });
+        }
+        
+        document.getElementById('saveCustomerBtn')?.addEventListener('click', saveCustomer);
+        document.getElementById('confirmDeleteBtn')?.addEventListener('click', confirmDeleteAction);
+        
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                closeModal();
+                closeDeleteModal();
+            }
+        });
+        
+        const modals = ['customerModal', 'deleteModal'];
+        modals.forEach(modalId => {
+            const modal = document.getElementById(modalId);
+            if (modal) {
+                modal.addEventListener('click', (e) => {
+                    if (e.target === modal) {
+                        if (modalId === 'customerModal') closeModal();
+                        if (modalId === 'deleteModal') closeDeleteModal();
+                    }
+                });
+            }
+        });
+        
+        initThemeToggle();
+    });
+</script>
+</body>
+</html>
