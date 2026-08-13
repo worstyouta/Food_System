@@ -808,6 +808,7 @@ if (!empty($search_query)) {
 
         /* Empty State - Same as Homepage */
         .empty-state {
+            margin-bottom: 26px;
             text-align: center;
             padding: 60px 20px;
             background: var(--card-bg);
@@ -837,7 +838,7 @@ if (!empty($search_query)) {
             background: linear-gradient(135deg, #0d9488, #14b8a6);
             color: white;
             padding: 12px 28px;
-            border-radius: 50px;
+            border-radius: 14px;
             text-decoration: none;
             font-weight: 600;
             transition: all 0.3s ease;
@@ -993,7 +994,7 @@ if (!empty($search_query)) {
                 <h3><?= mt('empty_title', $current_lang) ?></h3>
                 <p><?= mt('empty_message', $current_lang) ?></p>
                 <a href="menu.php">
-                    <i class="fas fa-arrow-left"></i> <?= mt('empty_back_button', $current_lang) ?>
+                    <?= mt('empty_back_button', $current_lang) ?>
                 </a>
             </div>
         <?php endif; ?>
